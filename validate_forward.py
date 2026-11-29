@@ -131,14 +131,59 @@ def verdict(st: dict, months: dict) -> tuple[str, str]:
     return v, why
 
 
+# kandydaci zapisani 15.11 (R9/R10) na danych do 13.11 — sprawdzian na tym, czego nie widzieli
+HOLDOUT_VARIANTS = ["default", "H6_confirm3", "H6+H7b_vol80"]
+
+
+def since_et(trades, date: str):
+    """Trade'y z wejsciem od polnocy ET danego dnia (wlacznie)."""
+    y, m, d = map(int, date.split("-"))
+    lo = int(engine.datetime(y, m, d, tzinfo=engine.ET).timestamp())
+    return [t for t in trades if t.result and t.entry_ts >= lo]
+
+
+def holdout(data, date: str) -> dict:
+    ovs = dict(VARIANTS)
+    out = {"from": date, "variants": []}
+    print(f"\n=== SPRAWDZIAN KANDYDATOW: wejscia od {date} (dane, ktorych kandydaci nie widzieli) ===")
+    for name in HOLDOUT_VARIANTS:
+        row = {"name": name, "overrides": ovs[name]}
+        for mode in MODES:
+            tr, *_ = run_segmented(make_config(config, {**ovs[name], "ENTRY_BAR_TP": mode}), *data)
+            sel = since_et(tr, date)
+            row[mode] = _stats(sel)
+            if mode == "provable":
+                row["trades"] = [{"entry": f"{_et(t.entry_ts):%Y-%m-%d %H:%M}", "side": t.side,
+                                  "result": t.result, "pnl": round(t.pnl, 2)} for t in sel]
+        out["variants"].append(row)
+        print(_row(f"{name} provable", row["provable"]) +
+              f"   deny ${row['deny']['pnl_total']:.0f} / allow ${row['allow']['pnl_total']:.0f}")
+        for t in row["trades"]:
+            print(f"      {t['entry']} ET  {t['side']:<5} {t['result']:<4} ${t['pnl']:+.0f}")
+    print("  UWAGA: kilka trade'ow = wynik orientacyjny, nie werdykt.")
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--no-json", action="store_true", help="nie zapisuj site/forward.json")
     ap.add_argument("--full", action="store_true", help="wszystkie dane (ignoruj config.DATA_END)")
+    ap.add_argument("--holdout-from", metavar="YYYY-MM-DD",
+                    help="sprawdzian kandydatow: trade'y z wejsciem od tej daty ET (wymaga --full)")
+    ap.add_argument("--holdout-json", action="store_true", help="zapisz sprawdzian do site/holdout.json")
     args = ap.parse_args()
 
     data = tuple(load_csv(DATA / f"mnq_{tf}.csv") for tf in TFS)
     data = engine.clip_end(data, None if args.full else config.DATA_END)
+    if args.holdout_from:
+        if not args.full:
+            raise SystemExit("--holdout-from wymaga --full (sprawdzian lezy poza oficjalnym oknem)")
+        res = holdout(data, args.holdout_from)
+        if args.holdout_json:
+            SITE.mkdir(exist_ok=True)
+            (SITE / "holdout.json").write_text(json.dumps(res, indent=1))
+            print(f"Zapisano {SITE / 'holdout.json'}")
+        return
     m15 = data[0]
     cut = freeze_ts()
     fwd_bars = [b for b in m15 if b.ts > cut]
