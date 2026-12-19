@@ -41,8 +41,23 @@ range 3.1% vs 1.3–2.5% in Jul–Oct). Its result is shown anyway in the last r
 
 The strategy stayed profitable on data it had never seen, but the edge shrank by about 4× compared with
 in-sample. The 95% confidence interval of the forward average per trade (bootstrap, 10,000 resamples)
-is **−$58 to +$114**, which includes zero. So: a working engine and an honest test, but no proven edge
-yet. The next step is more data.
+is **−$58 to +$114**, which includes zero. So the next step was more data.
+
+## Longer history: no edge
+
+I then ran the same rules on 2015–2026 data for four markets (Nasdaq 100, S&P 500, gold, Brent; free
+1-minute spot quotes from HistData.com). The hypotheses and the pass criteria were written down before
+anything was computed. Results are in R, the amount risked per trade, counted per signal:
+
+| Period | Signals | Before costs | After costs | 95% CI after costs |
+|---|---|---|---|---|
+| 2015–2021 | 2,821 | −0.03R | **−0.14R** | −0.20 to −0.07 |
+| 2022 – Feb 2026 | 1,373 | −0.03R | **−0.15R** | −0.24 to −0.06 |
+| Mar – Oct 2026 (the window above) | 251 | +0.22R | +0.09R | −0.23 to +0.42 |
+
+Before costs the strategy is a coin flip, and costs turn it into a steady loss. The good 2026 result is
+within the range of luck. Tested one by one, neither the bias nor the 0.79 level beat random entries.
+**Conclusion: don't trade this.** The engine and the testing process are the useful part.
 
 ## Running it
 Python 3.9+, nothing to install.
