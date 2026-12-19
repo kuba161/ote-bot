@@ -76,6 +76,8 @@ CONTRACTS = 1             # uzywane gdy SIZING_MODE="fixed"
 INSTRUMENTS = {
     "mnq": {"tick": 0.25, "point_value": 2.0, "prefix": "mnq"},
     "mes": {"tick": 0.25, "point_value": 5.0, "prefix": "mes"},
+    "mgc": {"tick": 0.10, "point_value": 10.0, "prefix": "mgc"},    # zloto, ropa: testy hipotez (R14)
+    "mcl": {"tick": 0.01, "point_value": 100.0, "prefix": "mcl"},
 }
 
 # --- position sizing ---
