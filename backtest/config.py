@@ -17,6 +17,10 @@ MIN_LEG_PT = 0.0          # min rozmiar nogi w pkt (0 = off); stop = (SL_FIB-ENT
                           # wiec male nogi daja stopy w szumie 1 bara
 GAP_GUARD = True          # nie wchodz, gdy fill jest juz na/za poziomem SL (gap przez limit
                           # i SL, np. niedzielne otwarcie) — odpowiednik anulowania limitu
+# R16 (2026-12-20) — poprawka bledu, nie strojenie: gdy cena przebila juz poczatek nogi (poziom 1.0),
+# powrot na 0.79 nie jest setupem. Bez tego 10 z 45 trade'ow do 31.10 wchodzilo na zlamanej nodze,
+# a na 2015-2021 takie sygnaly dawaly -0.40R (reszta -0.09R). False = liczenie sprzed R16.
+SKIP_BROKEN_LEG = True
 SKIP_FIRST_BAR_AFTER_WEEKEND = False  # nie otwieraj pozycji na 1. barze po weekendzie
 
 # --- zarzadzanie pozycja ---
@@ -62,7 +66,8 @@ FVG_KEEP = 20             # indykator trzyma max 20 FVG (fvg_max)
 NWOG_KEEP = 3             # ostatnie 3 NWOG (og_nwog_max)
 
 # --- filtr key open ---
-KEY_OPENS_ET = ("00:00", "10:00", "18:00")
+KEY_OPENS_ET = ("00:00", "10:00", "18:00")   # przy SESSION_FILTER dziala tylko 10:00: okna 0:00-1:00
+                                             # i 18:00-19:00 leza poza TRADE_SESSIONS (sprawdzone w R16)
 KEY_OPEN_MAX_TICKS = 20   # max odleglosc entry od key open
 KEY_OPEN_WINDOW_MIN = 60  # okno waznosci key open w minutach
 
@@ -131,13 +136,22 @@ TRAIL_TO_SWING = False    # przesuwaj SL do ostatniego przeciwnego swingu (gdy w
 # --- koszty / egzekucja ---
 SLIPPAGE_TICKS_ENTRY = 1  # poslizg na wejsciu (adverse)
 SLIPPAGE_TICKS_STOP = 1   # poslizg na SL (adverse); TP = limit, bez poslizgu
-COMMISSION_RT = 0.74      # $ round-trip za kontrakt
+COMMISSION_RT = 1.88      # $ za wejscie i wyjscie, jeden kontrakt MNQ/MES: 2 x (gielda+NFA 0.36 + rozliczenie 0.19 +
+                          # broker 0.39), cennik Tradovate, plan darmowy, 7.12.2026. Do R15 bylo 0.74 = bez brokera.
+                          # Zloto (MGC) 2.58, ropa (MCL) 2.38
 BOTH_HIT_RULE = "sl_first"  # TP i SL w tym samym barze -> SL (konserwatywnie)
 ENTRY_BAR_TP = "provable" # rozstrzyganie TP na barze wejscia:
                           # "deny":     TP najwczesniej od bara po wejsciu (dolna granica)
                           # "provable": TP tylko gdy fill na open bara i SL nietkniety —
                           #             wynik pewny niezaleznie od sekwencji intrabar (DOMYSLNE)
                           # "allow":    TP moze wypasc na barze wejscia (gorna granica)
+
+# --- druga strategia: momentum dnia (R16), tylko przez run_backtest.py --strategy momentum ---
+# Parametry z publikacji (Zarattini, Aziz, Barbon 2024), nie strojone. Na Nasdaqu 2011-2013 i 2022-02.2026 zaliczyla test
+# zapisany z gory (+0.017 dziennego ATR na trade po kosztach), na innych indeksach nie. Nie wlaczona nigdzie domyslnie.
+MOM_LOOKBACK = 14         # z ilu dni sredni ruch od otwarcia
+MOM_STEP_MIN = 30         # co ile minut decyzja (pelna i wpol)
+MOM_CONTRACTS = 1         # stala liczba kontraktow; brak stalego stopa, wiec sizing wg ryzyka tu nie dziala
 
 # --- diagnostyka ---
 POST_EXIT_BARS = 12       # okno (w barach 15m) szukania dotkniecia TP po wyjsciu na SL

@@ -105,16 +105,23 @@ class LegState:
     sw_lt: int | None = None
     run_max: float | None = None
     run_min: float | None = None
+    h_broken: bool = False   # R16: po pivocie cena przebila sw_h -> short-leg niewazna (poziom > 1.0)
+    l_broken: bool = False   # j.w. dla sw_l i long-leg
 
 
 def compute_leg_states(bars: list[Bar], piv_len: int) -> list[LegState]:
     """Port f_fib_state. Pivot 5/5: srodek STRICTLY wyzszy/nizszy od pozostalych barow okna
-    (remisy -> brak pivota, jak ta.pivothigh/low)."""
+    (remisy -> brak pivota, jak ta.pivothigh/low). h_broken/l_broken: noga zlamana po pivocie,
+    az do nastepnego pivota po tej stronie (w Pine ten sam stan to "poza (>1.0)")."""
     n = len(bars)
     states: list[LegState] = []
     st = LegState()
     for i in range(n):
         st = LegState(**vars(st))  # kopia poprzedniego stanu
+        if st.sw_h is not None and bars[i].h > st.sw_h:
+            st.h_broken = True
+        if st.sw_l is not None and bars[i].l < st.sw_l:
+            st.l_broken = True
         if i >= 2 * piv_len:
             j = i - piv_len  # kandydat na pivot
             win = bars[i - 2 * piv_len:i + 1]
@@ -123,10 +130,12 @@ def compute_leg_states(bars: list[Bar], piv_len: int) -> list[LegState]:
             if ph:
                 st.sw_h = bars[j].h
                 st.sw_ht = bars[j].ts
+                st.h_broken = False
                 st.run_min = min(b.l for b in bars[i - piv_len:i + 1])  # ll = lowest(len+1)
             if pl:
                 st.sw_l = bars[j].l
                 st.sw_lt = bars[j].ts
+                st.l_broken = False
                 st.run_max = max(b.h for b in bars[i - piv_len:i + 1])  # hh = highest(len+1)
         st.run_max = bars[i].h if st.run_max is None else max(st.run_max, bars[i].h)
         st.run_min = bars[i].l if st.run_min is None else min(st.run_min, bars[i].l)
@@ -760,6 +769,8 @@ class Backtester:
         cfg = self.cfg
         if None in (st.sw_h, st.sw_l, st.run_min, st.run_max):
             return None, None, None, None
+        if getattr(cfg, "SKIP_BROKEN_LEG", False) and (st.h_broken if side == "short" else st.l_broken):
+            return None, None, None, None    # poziom 1.0 juz przebity: powrot na 0.79 to nie ten setup
         if side == "short":
             H, L = st.sw_h, st.run_min
             if H <= L:
@@ -901,6 +912,76 @@ class Backtester:
         pos.r = pos.pnl / risk if risk > 0 else 0.0
         trades.append(pos)
         return None
+
+
+# ---------- momentum dnia (R16) — osobna strategia, bez biasu, OTE i FVG ----------
+
+MOM_MAX_PREV_DAYS = 5     # starsze poprzednie zamkniecie = dziura w danych, dzien bez handlu
+
+
+def momentum_sessions(m15: list[Bar], tz=ET, start: int = 570, end: int = 960) -> dict:
+    """Swiece sesji gieldowej: {dzien lokalny: {minuta od polnocy: swieca 15m}}. Domyslnie 9:30-16:00 ET."""
+    out: dict = {}
+    for x in m15:
+        t = datetime.fromtimestamp(x.ts, tz)
+        hm = t.hour * 60 + t.minute
+        if t.weekday() < 5 and start <= hm < end:
+            out.setdefault(t.date(), {})[hm] = x
+    return out
+
+
+def momentum_day(B: dict, past: list[dict], prev_close: float, start: int, end: int, step: int) -> list[tuple]:
+    """Trade'y jednego dnia: (minuta wejscia, +1/-1, cena wejscia, minuta wyjscia, cena wyjscia, powod).
+    Zakres = open +- sredni |ruch od otwarcia do tej godziny| z dni `past`, poszerzony o nocna luke. Decyzja po zamknieciu
+    swiecy konczacej sie na znaczniku, wejscie i wyjscie na open nastepnej. Wyjscie, gdy cena wroci za granice zakresu
+    albo za srednia cene dnia; na koncu sesji zawsze."""
+    o, out, pos = B[start].o, [], 0
+    hi0, lo0 = max(o, prev_close), min(o, prev_close)
+    for h in range(start + step, end, step):
+        w = sum(m[h] for m in past) / len(past)
+        up, dn, px = hi0 * (1 + w), lo0 * (1 - w), B[h - 15].c
+        done = [B[q] for q in range(start, h, 15)]
+        avg = sum(b.h + b.l + b.c for b in done) / (3 * len(done))      # zamiast VWAP: zrodlo historii nie ma wolumenu
+        if pos and (px < max(up, avg) if pos > 0 else px > min(dn, avg)):
+            out.append((h_in, pos, ent, h, B[h].o, "stop"))
+            pos = 0
+        if not pos and (px > up or px < dn):
+            pos, ent, h_in = (1 if px > up else -1), B[h].o, h
+    if pos:
+        out.append((h_in, pos, ent, end, B[end - 15].c, "koniec"))
+    return out
+
+
+def momentum_walk(m15: list[Bar], tz=ET, start: int = 570, end: int = 960, lookback: int = 14, step: int = 30):
+    """Dzien po dniu: (swiece sesji, trade'y z momentum_day) dla pelnych sesji z historia `lookback` pelnych dni."""
+    days = momentum_sessions(m15, tz, start, end)
+    hist, prev = [], None
+    for day in sorted(days):
+        B, last, prev = days[day], prev, day
+        if len(B) != (end - start) // 15:
+            continue
+        if len(hist) >= lookback and last and (day - last).days <= MOM_MAX_PREV_DAYS:
+            yield B, momentum_day(B, hist[-lookback:], days[last][max(days[last])].c, start, end, step)
+        hist.append({h + 15: abs(b.c / B[start].o - 1) for h, b in B.items()})
+
+
+def run_momentum(cfg, m15: list[Bar], d1: list[Bar]) -> list[Trade]:
+    """Momentum dnia na MOM_CONTRACTS kontraktach, z poslizgiem i prowizja z cfg. Nie ma stalego stopa, wiec r = wynik
+    w dziennych ATR (risk_pt = ATR14 ostatniego zamknietego dnia)."""
+    dts, datr = [b.ts for b in d1], atr_series(d1, 14)
+    n, out = getattr(cfg, "MOM_CONTRACTS", 1), []
+    for B, trips in momentum_walk(m15, lookback=cfg.MOM_LOOKBACK, step=cfg.MOM_STEP_MIN):
+        k = bisect_right(dts, B[570].ts) - 2
+        if k < 0 or not datr[k]:
+            continue
+        for h_in, pos, ent, h_out, px, why in trips:
+            a = ent + pos * cfg.SLIPPAGE_TICKS_ENTRY * cfg.TICK
+            z = px - pos * cfg.SLIPPAGE_TICKS_STOP * cfg.TICK
+            pnl = (pos * (z - a) * cfg.POINT_VALUE - cfg.COMMISSION_RT) * n
+            out.append(Trade("long" if pos > 0 else "short", B[h_in].ts, a, a, a, exit_ts=B[h_in].ts + (h_out - h_in) * 60, exit=z,
+                             result=why, pnl=pnl, r=pnl / (datr[k] * cfg.POINT_VALUE * n), filter="momentum",
+                             kz=killzone(B[h_in].ts), risk_pt=datr[k], fill_at_open=True, contracts=n, bars_held=(h_out - h_in) // 15))
+    return out
 
 
 # ---------- konfiguracja / statystyki / wyniki ----------

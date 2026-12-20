@@ -3,6 +3,7 @@
 Tryby:
   python run_backtest.py            # headline (provable) + widelki deny/allow + shadow
   python run_backtest.py --sweep    # dodatkowo siatka wariantow parametrow
+  python run_backtest.py --strategy momentum   # druga strategia (R16): momentum dnia, sam wydruk
 """
 import argparse
 import pathlib
@@ -12,7 +13,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import config
 import engine
-from engine import (_et, _stats, load_csv, make_config, run_segmented,
+from engine import (_et, _stats, load_csv, make_config, run_momentum, run_segmented,
                     summarize, write_outputs)
 
 _INSTR_OVR: dict = {}   # nadpisania instrumentu (TICK/POINT_VALUE), ustawiane w main()
@@ -88,6 +89,26 @@ def print_sweep(sw):
     print("\n" + sw["criterion"])
 
 
+def print_momentum(data):
+    """Momentum dnia na prawdziwych swiecach. Nie zapisuje nic do site/ — dashboard pokazuje strategie OTE."""
+    trades = run_momentum(make_config(config, _INSTR_OVR), data[0], data[3])
+    if not trades:
+        print("Brak trade'ow (potrzeba 14 pelnych sesji historii).")
+        return
+    s, pnl = _stats(trades), sorted(t.pnl for t in trades)
+    losses = [x for x in pnl if x <= 0]
+    print(f"\n=== MOMENTUM DNIA, {config.MOM_CONTRACTS} kontrakt, sesja 9:30-16:00 ET ===")
+    print(f"Trades: {s['trades']}  (winrate {s['winrate']}%)   PnL: ${s['pnl_total']}   PF: {_pf(s)}   expectancy: ${s['expectancy']}/trade")
+    print(f"maxDD: ${s['max_drawdown']}   srednia strata: ${sum(losses) / max(1, len(losses)):.0f}   najgorszy trade: ${pnl[0]:.0f}   "
+          f"najlepszy: ${pnl[-1]:.0f}")
+    print("Miesiace:", month_pnl(trades))
+    for side in ("long", "short"):
+        x = _stats([t for t in trades if t.side == side])
+        print(f"  {side:<5} {x['trades']:>3} tr  ${x['pnl_total']}")
+    print("Uwaga: kilka miesiecy to za malo na ocene. Test na Nasdaqu 2011-2013 i 2022-02.2026 dal ok. $17 na trade na jednym MNQ, "
+          "ale od 05.2024 prawie nic (R16).")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--sweep", action="store_true",
@@ -95,6 +116,7 @@ def main() -> None:
     ap.add_argument("--instrument", default="mnq", choices=list(config.INSTRUMENTS),
                     help="instrument (dane data/{prefix}_*.csv + TICK/POINT_VALUE)")
     ap.add_argument("--full", action="store_true", help="wszystkie dane (ignoruj config.DATA_END)")
+    ap.add_argument("--strategy", default="ote", choices=("ote", "momentum"), help="ote = Fib 0.79 + bias (domyslna), momentum = R16")
     args = ap.parse_args()
 
     inst = config.INSTRUMENTS[args.instrument]
@@ -106,6 +128,9 @@ def main() -> None:
     print(f"Instrument: {args.instrument.upper()} (${inst['point_value']}/pkt)")
     print(f"Dane: 15m={len(m15)}  1H={len(data[1])}  4H={len(data[2])}  1D={len(data[3])}")
     print(f"Okno 15m: {_et(m15[0].ts):%Y-%m-%d %H:%M} -> {_et(m15[-1].ts):%Y-%m-%d %H:%M} ET")
+
+    if args.strategy == "momentum":
+        return print_momentum(data)
 
     # headline: defaulty z config.py (ENTRY_BAR_TP="provable", GAP_GUARD on)
     bt, trades = run_variant(data, {})
