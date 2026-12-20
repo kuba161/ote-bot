@@ -31,8 +31,9 @@ import engine
 from engine import _et, _stats, load_csv, make_config, run_segmented
 
 # Plik samowystarczalny (bez merge_data/validate_wf), bo w publicznym repo zostaje sam.
-# Rolka MNQU2026 -> MNQZ2026 (14.09.2026 22:00 UTC) = merge_data.MNQU_FRONT[1]; test pilnuje zgodnosci.
-ROLL_TS = 1789423200
+# Rolki MNQ1! w danych forward: MNQU2026 -> MNQZ2026 (14.09.2026 22:00 UTC) = merge_data.MNQU_FRONT[1]
+# i MNQZ2026 -> MNQH2027 (14.12.2026 23:00 UTC) = merge_data.ROLL_DEC; test pilnuje zgodnosci.
+ROLL_TS = (1789423200, 1797289200)
 
 
 def _pf(s) -> str:
@@ -108,9 +109,9 @@ def bootstrap_ci(pnls: list[float], n_boot: int = 10000, seed: int = 42) -> dict
             "hi": round(means[int(0.975 * n_boot) - 1], 2), "n": n, "n_boot": n_boot}
 
 
-def buy_hold_pct(m15, lo: int, hi: int, skip_ts=(ROLL_TS,)) -> float:
+def buy_hold_pct(m15, lo: int, hi: int, skip_ts=ROLL_TS) -> float:
     """Zwrot % trzymania MNQ w [lo, hi], z pominieciem skoku na rolce kontraktu (MNQ1! jest
-    nieadjustowany: 14.09 cena przeskakuje o spread wrzesien->grudzien, to nie ruch rynku)."""
+    nieadjustowany: 14.09 i 14.12 cena przeskakuje o spread miedzy kontraktami, to nie ruch rynku)."""
     bars = [b for b in m15 if lo <= b.ts <= hi]
     lr = sum(math.log(b.c / a.c) for a, b in zip(bars, bars[1:]) if b.ts not in skip_ts)
     return round(100 * (math.exp(lr) - 1), 2)
